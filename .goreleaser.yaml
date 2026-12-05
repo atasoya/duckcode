@@ -1,0 +1,32 @@
+version: 2
+
+builds:
+  - main: ./cmd/duck
+    binary: duck
+    env:
+      - CGO_ENABLED=0
+    # Windows needs named pipes or localhost TCP plus ConPTY; it comes after the MVP.
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w
+
+archives:
+  - files:
+      - LICENSE
+      - README.md
+      - nvim/**/*
+
+checksum:
+  name_template: checksums.txt
+
+brews:
+  - repository:
+      owner: atasoya
+      name: homebrew-tap
+    directory: Formula
+    homepage: https://github.com/atasoya/duckcode
+    description: A pair programmer that acts like a senior engineer sitting next to you
+    license: MIT
+    test: |
+      system "#{bin}/duck", "help"
