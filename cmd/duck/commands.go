@@ -320,3 +320,30 @@ func cmdDoctor() error {
 	}
 	return nil
 }
+
+func cmdRemove() error {
+	dir := filepath.Join(root(), ".duck")
+	if _, err := os.Stat(dir); err != nil {
+		fmt.Println("No .duck/ here so nothing to remove!")
+		return nil
+	}
+
+	fmt.Printf("%s removes all project duck state:\n", red("warning"))
+	fmt.Printf("  %s  (socket, daemon.log, state/, plans/, .gitignore)\n", dir)
+	fmt.Println(dim("user config ~/.config/duck/config.toml is left alone"))
+	if !confirm("Remove .duck/?") {
+		fmt.Println("Aborted.")
+		return nil
+	}
+
+	if c, err := dial(); err == nil {
+		_ = c.Call("stop", nil, nil, nil)
+		c.Close()
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	fmt.Println(green("Removed .duck/") + ". Run `duck init` to set this project up again.")
+	return nil
+}

@@ -43,6 +43,7 @@ Usage:
                               propose a patch or scaffold ("step 2", "next",
                               or a description); applies only what you accept
   duck init                   write DUCK.md with the repo's conventions
+  duck remove                 removes everything related to duck from the directory
   duck doctor                 check configured providers
 
   duck inbox [dismiss <N> [reason]]
@@ -72,6 +73,8 @@ func main() {
 		err = cmdWrite(args)
 	case "init":
 		err = cmdInit()
+	case "remove":
+		err = cmdRemove()
 	case "doctor":
 		err = cmdDoctor()
 	case "inbox":

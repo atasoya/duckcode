@@ -103,6 +103,10 @@ func (d *Daemon) handle(c *conn, req rpc.Request) {
 		result = d.holes()
 	case "status":
 		result = d.status()
+	case "stop":
+		r.done(nil, nil)
+		d.shutdown()
+		return
 	default:
 		err = fmt.Errorf("unknown method %q", req.Method)
 	}
