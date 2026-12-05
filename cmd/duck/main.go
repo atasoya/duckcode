@@ -17,10 +17,12 @@ import (
 
 // banner is printed after a successful `duck init`. Not a prompt, so a Go
 // constant is fine here.
-const banner = `      __
-     (o )____
-      ( \_  )
-       (_)(_)
+const banner = `
+        ,~~.
+       (  - )>
+   ) ~~'   (
+  (  .__)   )
+    -.____,'
   duck init complete — DUCK.md written
 `
 
