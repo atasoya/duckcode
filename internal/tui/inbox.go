@@ -44,6 +44,10 @@ func (p *inboxPane) selected(m *Model) (rpc.Item, bool) {
 
 func (p *inboxPane) update(m *Model, msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
+	case tea.PasteMsg:
+		if p.reason.Focused() {
+			return pasteInto(&p.reason, msg)
+		}
 	case inboxMsg:
 		if p.cursor >= len(msg.Items) {
 			p.cursor = max(0, len(msg.Items)-1)

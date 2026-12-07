@@ -32,6 +32,8 @@ func (d *Daemon) handle(c *conn, req rpc.Request) {
 		result, err = d.ask(ctx, r, req)
 	case "review":
 		result, err = d.review(ctx, r, req)
+	case "run":
+		result, err = d.run(ctx, r, req)
 	case "plan.questions":
 		result, err = d.planQuestions(ctx, req)
 	case "plan.draft":
@@ -211,6 +213,50 @@ func (d *Daemon) ask(ctx context.Context, r reply, req rpc.Request) (any, error)
 	}
 	id, err := d.record(conv.ID, "ask", shown, rpc.Turn{Kind: "ask", Question: shown, Answer: answer})
 	return rpc.AskResult{Answer: answer, Conversation: id}, err
+}
+
+// run executes a command the user typed in the TUI, in the repo root. It goes
+// through the same store path as a watched command (`duck watch`), so the
+// duck sees the output and any failure on its next answer. The duck itself
+// still never runs anything; only the user's own request does.
+func (d *Daemon) run(ctx context.Context, r reply, req rpc.Request) (any, error) {
+	p, err := decode[rpc.RunParams](req.Params)
+	if err != nil {
+		return nil, err
+	}
+	command := strings.TrimSpace(p.Command)
+	if command == "" {
+		return nil, errors.New("run needs a command")
+	}
+	d.do(func() {
+		d.store.StartCommand(command)
+		d.errs.Reset()
+	})
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir = d.root // stdin stays nil: a command that waits for input gets EOF
+	out := chunkWriter(func(s string) {
+		r.delta(s)
+		d.do(func() { d.onOutput(s) })
+	})
+	cmd.Stdout, cmd.Stderr = out, out
+	code := 0
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			return nil, err // never started, or killed by the timeout
+		}
+		code = exit.ExitCode()
+	}
+	d.do(func() { d.onExit(command, code) })
+	return rpc.RunResult{Code: code}, nil
+}
+
+// chunkWriter passes each write to a function; exec calls it from one goroutine.
+type chunkWriter func(string)
+
+func (w chunkWriter) Write(p []byte) (int, error) {
+	w(string(p))
+	return len(p), nil
 }
 
 // thread loads the conversation a request continues; id 0 is a new one.

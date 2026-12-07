@@ -14,16 +14,21 @@ import (
 // askPane is a conversation with the duck: questions, and reviews of the
 // uncommitted diff, streamed into one transcript.
 type askPane struct {
-	input textinput.Model
-	log   logView
-	busy  bool
-	about *rpc.Item
-	conv  int // conversation being continued; 0 until the first answer
+	input   textinput.Model
+	log     logView
+	busy    bool
+	running bool // busy with a `!command`, not a question
+	about   *rpc.Item
+	conv    int // conversation being continued; 0 until the first answer
 }
 
 type (
 	askDoneMsg struct {
 		conv int
+		err  error
+	}
+	runDoneMsg struct {
+		code int
 		err  error
 	}
 	// continueMsg opens a past conversation in the Ask tab.
@@ -33,17 +38,19 @@ type (
 func newAsk() *askPane {
 	ti := textinput.New()
 	ti.Prompt = "› "
-	ti.Placeholder = "ask the duck — @path adds a file"
+	ti.Placeholder = askPlaceholder
 	p := &askPane{input: ti, log: newLogView()}
 	p.input.Focus()
 	return p
 }
 
+const askPlaceholder = "ask the duck — @path adds a file — !cmd runs a command"
+
 func (p *askPane) typing() bool { return p.input.Focused() }
 
 func (p *askPane) help() string {
 	if p.typing() {
-		return "enter send  ·  ctrl+r review diff  ·  ctrl+n new conversation  ·  pgup/pgdn scroll  ·  esc leave input"
+		return "enter send  ·  !cmd run a shell command  ·  ctrl+r review diff  ·  ctrl+n new conversation  ·  pgup/pgdn scroll  ·  esc leave input"
 	}
 	return "i/enter type  ·  R review diff  ·  N new conversation  ·  j/k scroll  ·  x drop about"
 }
@@ -52,6 +59,16 @@ func (p *askPane) update(m *Model, msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tabEnterMsg:
 		return p.input.Focus()
+	case tea.PasteMsg:
+		return pasteInto(&p.input, msg)
+	case runDoneMsg:
+		p.busy, p.running = false, false
+		if msg.err != nil {
+			p.log.append("\n" + styleErr.Render("error: "+msg.err.Error()))
+		} else if msg.code != 0 {
+			p.log.append(styleErr.Render(fmt.Sprintf("exit %d", msg.code)))
+		}
+		p.log.append("\n\n")
 	case askAboutMsg:
 		it := msg.item
 		p.about = &it
@@ -110,7 +127,7 @@ func (p *askPane) update(m *Model, msg tea.Msg) tea.Cmd {
 			return p.newConversation()
 		case "x":
 			p.about = nil
-			p.input.Placeholder = "ask the duck — @path adds a file"
+			p.input.Placeholder = askPlaceholder
 		default:
 			p.log.scroll(key)
 		}
@@ -120,6 +137,9 @@ func (p *askPane) update(m *Model, msg tea.Msg) tea.Cmd {
 
 func (p *askPane) send(m *Model) tea.Cmd {
 	q := strings.TrimSpace(p.input.Value())
+	if strings.HasPrefix(q, "!") {
+		return p.run(m, strings.TrimSpace(q[1:]))
+	}
 	if p.busy || (q == "" && p.about == nil) {
 		return nil
 	}
@@ -129,7 +149,7 @@ func (p *askPane) send(m *Model) tea.Cmd {
 		params.About = p.about.ID
 		shown = fmt.Sprintf("[about #%d %s] %s", p.about.ID, p.about.Title, q)
 		p.about = nil
-		p.input.Placeholder = "ask the duck — @path adds a file"
+		p.input.Placeholder = askPlaceholder
 	}
 	p.input.Reset()
 	p.busy = true
@@ -139,6 +159,23 @@ func (p *askPane) send(m *Model) tea.Cmd {
 		var res rpc.AskResult
 		err := m.s.call("ask", params, &res, "ask")
 		return askDoneMsg{res.Conversation, err}
+	}
+}
+
+// run executes a `!command` in the repo. Its output streams here, and the
+// daemon keeps it for the duck, as it keeps a watched command's output.
+func (p *askPane) run(m *Model, command string) tea.Cmd {
+	if p.busy || command == "" {
+		return nil
+	}
+	p.input.Reset()
+	p.busy, p.running = true, true
+	p.log.follow = true
+	p.log.append(styleAccent.Render("$ ") + command + "\n")
+	return func() tea.Msg {
+		var res rpc.RunResult
+		err := m.s.call("run", rpc.RunParams{Command: command}, &res, "ask")
+		return runDoneMsg{res.Code, err}
 	}
 }
 
@@ -178,6 +215,8 @@ func atFiles(q string) []string {
 func (p *askPane) view(m *Model, w, h int) string {
 	status := ""
 	switch {
+	case p.running:
+		status = styleDim.Render("running…")
 	case p.busy:
 		status = styleDim.Render("🦆 thinking…")
 	case p.about != nil:

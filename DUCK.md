@@ -33,4 +33,4 @@
 - Never send `.env`/key/cert/credential files or unredacted output — `context.Redact`, `FindSecret`, `IsSensitive` run before anything leaves the process (`.gitignore` respected too).
 - Don't short-circuit the cheap-rules-first pipeline (cooldowns → dismissals → triage model → comment) with direct LLM calls from new paths.
 - No pop-ups for routine events: comments land in the inbox as diagnostics; only user-saved secrets interrupt.
-- duck suggests commands, never runs them; it never ticks a plan step itself.
+- duck suggests commands, never runs them; it never ticks a plan step itself. The only runner is the user's own `!cmd` in the TUI Ask tab, which runs in the repo root and feeds its output to the duck like a watched command.

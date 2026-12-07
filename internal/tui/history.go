@@ -89,6 +89,10 @@ func (p *historyPane) visible() []rpc.ConversationInfo {
 
 func (p *historyPane) update(m *Model, msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
+	case tea.PasteMsg:
+		if p.filter.Focused() {
+			return pasteInto(&p.filter, msg)
+		}
 	case tabEnterMsg, connectedMsg, refreshMsg, askDoneMsg:
 		if p.open != nil {
 			return tea.Batch(p.load(m), p.get(m, p.open.ID, false))

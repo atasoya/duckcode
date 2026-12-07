@@ -17,16 +17,18 @@ type writeStage int
 const (
 	writeIdle writeStage = iota
 	writeBusy
-	writeReview
+	writeMenu   // a patch arrived: accept, edit, change or discard it
+	writeReview // going through the hunks one by one
 )
 
-// writePane asks the duck for a patch and walks the user through it hunk by
-// hunk. Only accepted hunks are written, and only once the review is over.
+// writePane asks the duck for a patch and lets the user accept, edit, change
+// or discard it. Only accepted hunks are written, and only once that is done.
 type writePane struct {
 	stage  writeStage
 	input  textinput.Model
 	about  *rpc.Item
-	result string // summary of the last patch
+	result string          // summary of the last patch
+	params rpc.WriteParams // the last request, so "change" can ask again
 
 	p         rpc.Patch
 	order     [][2]int // (file, hunk) in review order
@@ -34,6 +36,7 @@ type writePane struct {
 	accepted  [][]bool
 	reasons   []string
 	rejecting bool // typing a rejection reason into input
+	changing  bool // typing what the duck should change
 	log       logView
 }
 
@@ -62,12 +65,18 @@ func newWrite() *writePane {
 	return &writePane{input: ti, log: newLogView()}
 }
 
-func (p *writePane) typing() bool { return p.input.Focused() || p.stage == writeReview }
+func (p *writePane) typing() bool {
+	return p.input.Focused() || p.stage == writeMenu || p.stage == writeReview
+}
 
 func (p *writePane) help() string {
 	switch {
 	case p.rejecting:
 		return "enter reject (reason optional)  ·  esc back"
+	case p.changing:
+		return "enter ask the duck for a new patch  ·  esc back"
+	case p.stage == writeMenu:
+		return "a accept all  ·  e edit hunk by hunk  ·  c change (tell the duck)  ·  d discard  ·  j/k scroll"
 	case p.stage == writeReview:
 		return "y accept  ·  n reject  ·  e edit  ·  a accept rest  ·  q stop (reject rest)  ·  j/k scroll"
 	case p.input.Focused():
@@ -81,6 +90,10 @@ func (p *writePane) update(m *Model, msg tea.Msg) tea.Cmd {
 	case tabEnterMsg:
 		if p.stage == writeIdle {
 			return p.input.Focus()
+		}
+	case tea.PasteMsg:
+		if p.stage == writeIdle || p.rejecting || p.changing {
+			return pasteInto(&p.input, msg)
 		}
 	case writeAboutMsg:
 		if p.stage != writeIdle {
@@ -126,6 +139,10 @@ func (p *writePane) update(m *Model, msg tea.Msg) tea.Cmd {
 		switch {
 		case p.rejecting:
 			return p.rejectKey(m, msg)
+		case p.changing:
+			return p.changeKey(m, msg)
+		case p.stage == writeMenu:
+			return p.menuKey(m, msg)
 		case p.stage == writeReview:
 			return p.reviewKey(m, msg.String())
 		case p.input.Focused():
@@ -164,6 +181,7 @@ func (p *writePane) propose(m *Model) tea.Cmd {
 	if p.about != nil {
 		params.About = p.about.ID
 	}
+	p.params = params
 	p.input.Blur()
 	p.stage = writeBusy
 	p.result = ""
@@ -188,9 +206,86 @@ func (p *writePane) startReview(pt rpc.Patch) tea.Cmd {
 		p.result = "The duck proposed no changes. " + styleDim.Render(pt.Reason)
 		return nil
 	}
-	p.stage = writeReview
-	p.showHunk()
+	p.stage = writeMenu
+	p.log.follow = false
+	p.log.set(p.fullDiff())
+	p.log.vp.GotoTop()
 	return nil
+}
+
+// fullDiff is every hunk of the patch, for the menu to show.
+func (p *writePane) fullDiff() string {
+	var b strings.Builder
+	for _, f := range p.p.Files {
+		for _, h := range f.Hunks {
+			b.WriteString(colorDiff(patch.Render(f.Path, h)) + "\n")
+		}
+	}
+	return b.String()
+}
+
+// menuKey handles the choice after a patch arrives.
+func (p *writePane) menuKey(m *Model, k tea.KeyPressMsg) tea.Cmd {
+	switch k.String() {
+	case "a":
+		for fi := range p.accepted {
+			for hi := range p.accepted[fi] {
+				p.accepted[fi][hi] = true
+			}
+		}
+		return p.finish(m)
+	case "e":
+		p.stage = writeReview
+		p.showHunk()
+	case "c":
+		p.changing = true
+		p.input.Reset()
+		p.input.Placeholder = "what should change? the duck proposes again"
+		return p.input.Focus()
+	case "d":
+		p.reasons = append(p.reasons, "user discarded the patch")
+		return p.finish(m)
+	default:
+		p.log.scroll(k.String())
+	}
+	return nil
+}
+
+// changeKey takes the user's feedback on the whole patch.
+func (p *writePane) changeKey(m *Model, k tea.KeyPressMsg) tea.Cmd {
+	switch k.String() {
+	case "esc":
+		p.changing = false
+		p.input.Blur()
+		return nil
+	case "enter":
+		feedback := strings.TrimSpace(p.input.Value())
+		p.changing = false
+		p.input.Reset()
+		p.input.Blur()
+		p.input.Placeholder = writePlaceholder
+		if feedback == "" {
+			return nil
+		}
+		return p.revise(m, feedback)
+	}
+	var cmd tea.Cmd
+	p.input, cmd = p.input.Update(k)
+	return cmd
+}
+
+// revise rejects the patch with the user's feedback, which the duck sees as a
+// rejection reason, and asks again for the same request.
+func (p *writePane) revise(m *Model, feedback string) tea.Cmd {
+	old, params := p.p, p.params
+	p.stage = writeBusy
+	p.result = ""
+	return func() tea.Msg {
+		m.s.call("patch.reject", rpc.RejectParams{ID: old.ID, Reason: feedback}, nil, "")
+		var next rpc.Patch
+		err := m.s.call("write", params, &next, "")
+		return writePatchMsg{next, err}
+	}
 }
 
 func (p *writePane) showHunk() {
@@ -311,6 +406,8 @@ func (p *writePane) view(m *Model, w, h int) string {
 	switch p.stage {
 	case writeBusy:
 		return styleAccent.Render("🦆 working…") + styleDim.Render("  the patch arrives whole; nothing is written until you accept it")
+	case writeMenu:
+		return p.menuView(w, h)
 	case writeReview:
 		fi, hi := p.order[p.pos][0], p.order[p.pos][1]
 		f := p.p.Files[fi]
@@ -336,6 +433,25 @@ func (p *writePane) view(m *Model, w, h int) string {
 		b.WriteString(p.result + "\n")
 	}
 	return b.String()
+}
+
+// menuView shows the whole patch with the choices under it.
+func (p *writePane) menuView(w, h int) string {
+	hunks := 0
+	for _, f := range p.p.Files {
+		hunks += len(f.Hunks)
+	}
+	head := wrap(styleBold.Render("Reason: ")+p.p.Reason, w)
+	key := func(k, label string) string { return styleBold.Render(k) + " " + label }
+	foot := styleAccent.Render(fmt.Sprintf("%d hunks in %d files", hunks, len(p.p.Files))) + "\n" +
+		key("a", "accept all") + "   " + key("e", "edit hunk by hunk") + "   " +
+		key("c", "change (tell the duck)") + "   " + key("d", "discard")
+	if p.changing {
+		p.input.SetWidth(w - 4)
+		foot += "\n" + p.input.View()
+	}
+	bodyH := h - countLines(head) - countLines(foot)
+	return head + "\n" + p.log.view(w, bodyH) + "\n" + foot
 }
 
 func countAccepted(a [][]bool) int {

@@ -146,6 +146,10 @@ type (
 		// Conversation continues a history entry; 0 starts a new one.
 		Conversation int `json:"conversation,omitempty"`
 	}
+	// RunParams is a shell command the user typed; it runs in the repo root.
+	RunParams struct {
+		Command string `json:"command"`
+	}
 	ReviewParams struct {
 		Conversation int `json:"conversation,omitempty"`
 	}
@@ -228,6 +232,9 @@ type (
 
 // Results.
 type (
+	RunResult struct {
+		Code int `json:"code"`
+	}
 	AskResult struct {
 		Answer       string `json:"answer"`
 		Conversation int    `json:"conversation"`

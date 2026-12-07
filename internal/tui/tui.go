@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/atasoya/duckcode/internal/rpc"
@@ -123,6 +124,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
+	case tea.PasteMsg:
+		// Pasted text goes into the active pane's field, not to every pane.
+		return m, m.panes[m.tab].update(m, msg)
 	case flashMsg:
 		m.flash, m.flashErr = msg.text, msg.err
 		return m, nil
@@ -426,6 +430,14 @@ func (m *Model) rel(path string) string {
 		return r
 	}
 	return path
+}
+
+// pasteInto puts pasted text into a field, focusing it the way typing would.
+func pasteInto(in *textinput.Model, msg tea.PasteMsg) tea.Cmd {
+	focus := in.Focus()
+	var cmd tea.Cmd
+	*in, cmd = in.Update(msg)
+	return tea.Batch(focus, cmd)
 }
 
 func fillHeight(s string, h int) string {

@@ -319,3 +319,25 @@ func TestSecretsAreRedactedEverywhere(t *testing.T) {
 		}
 	}
 }
+
+// A command the user runs from the TUI streams its output back, and the duck
+// sees its output and exit code on the next question.
+func TestRunCommandGoesToTheDuck(t *testing.T) {
+	_, c, fake := startDaemon(t)
+	var out strings.Builder
+	var res rpc.RunResult
+	if err := c.Call("run", rpc.RunParams{Command: "echo hello-from-run; exit 3"}, &res, func(s string) { out.WriteString(s) }); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != 3 || !strings.Contains(out.String(), "hello-from-run") {
+		t.Fatalf("run: code %d output %q", res.Code, out.String())
+	}
+	var ask rpc.AskResult
+	if err := c.Call("ask", rpc.AskParams{Question: "what happened?"}, &ask, nil); err != nil {
+		t.Fatal(err)
+	}
+	last := fake.requests[len(fake.requests)-1]
+	if !strings.Contains(last, "hello-from-run") || !strings.Contains(last, "exited with code 3") {
+		t.Fatalf("the duck did not see the command: %s", last)
+	}
+}

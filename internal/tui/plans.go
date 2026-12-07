@@ -104,6 +104,10 @@ func (p *plansPane) current() (plan.Plan, bool) {
 func (p *plansPane) update(m *Model, msg tea.Msg) tea.Cmd {
 	p.root = m.s.root
 	switch msg := msg.(type) {
+	case tea.PasteMsg:
+		if p.input.Focused() {
+			return pasteInto(&p.input, msg)
+		}
 	case refreshMsg, tabEnterMsg:
 		p.load()
 		return nil
