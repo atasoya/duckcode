@@ -270,7 +270,7 @@ function M.review_patch(client, root, patch)
     end
     if #expected > 0 then
       -- So the save that follows isn't reviewed as the user's own edit.
-      client.call('patch.applied', { files = expected }, function() end)
+      client.call('patch.applied', { id = patch.id, files = expected }, function() end)
     end
     if first_buf then
       vim.api.nvim_set_current_buf(first_buf)

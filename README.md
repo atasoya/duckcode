@@ -69,8 +69,9 @@ Claude.ai subscription login is not supported; use an API key.
 
 | Commands | What it does |
 | --- | --- |
-| `duck` / `duck tui` | Full-screen TUI for everything below: live inbox, ask and review, plans (create, push back, tick, owners, switch active), write with hunk-by-hunk review, holes, config and doctor, and the daemon (log, stop, restart, `DUCK.md`, remove). |
-| `duck ask "<question>"` | Answers using recent diffs, errors, the cursor and the active plan. `--file F` adds a file, `--about N` asks about inbox item N. |
+| `duck` / `duck tui` | Full-screen TUI for everything below: live inbox, ask and review in conversations, history, plans (create, push back, tick, owners, switch active), write with hunk-by-hunk review, holes, config and doctor, and the daemon (log, stop, restart, `DUCK.md`, remove). |
+| `duck ask "<question>"` | Answers using recent diffs, errors, the cursor and the active plan. `--file F` adds a file, `--about N` asks about inbox item N. Each ask starts a conversation; `--continue` follows up on the latest one and `--conversation N` on any. |
+| `duck history` | Lists past conversations: asks and reviews, write requests with what you accepted or rejected, and plan sessions. `duck history N` shows one, `duck history delete N` removes it. Kept per repo in `.duck/state/history/`. |
 | `duck watch -- <cmd>` | Runs your command in a pty and comments only when something matters. |
 | `duck review` | Senior style review of the uncommitted diff, checked against the plan. |
 | `duck plan "<goal>"` | Asks 2–4 questions, drafts a plan, takes push-back, saves it to `.duck/plans/`. `--file F` adds a file. |
@@ -80,7 +81,7 @@ Claude.ai subscription login is not supported; use an API key.
 
 Also: `duck plan` (show), `duck plan list`, `duck plan tick N`, `duck plan owner N you|pair|duck`, `duck plan revise "<feedback>"`, `duck inbox [dismiss N [reason]]`, `duck holes`, `duck volume quiet|normal|chatty`, `duck status`.
 
-In Neovim: `:Duck ask`, `:Duck write`, `:Duck review`, `:Duck inbox` (quickfix), `:Duck act` (pick an item: ask about it, ask for a fix, dismiss), `:Duck plan [goal]`, `:Duck plans`, `:Duck tick N`, `:Duck holes`, `:Duck quiet|normal|chatty`, `:Duck status`. Visual selections are sent with `:'<,'>Duck ask` and `:'<,'>Duck write`.
+In Neovim: `:Duck ask`, `:Duck write`, `:Duck review`, `:Duck new` (start a new conversation; asks and reviews otherwise continue one), `:Duck inbox` (quickfix), `:Duck act` (pick an item: ask about it, ask for a fix, dismiss), `:Duck plan [goal]`, `:Duck plans`, `:Duck tick N`, `:Duck holes`, `:Duck quiet|normal|chatty`, `:Duck status`. Visual selections are sent with `:'<,'>Duck ask` and `:'<,'>Duck write`.
 
 In the patch view: `a` accept hunk, `r` reject (asks why), `A` accept all, `e` edit the hunk, `q` finish. Patches are applied as normal buffer edits, so `u` undoes them, and you save with `:w`.
 

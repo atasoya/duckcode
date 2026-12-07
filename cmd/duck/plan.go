@@ -58,7 +58,7 @@ func cmdPlan(args []string) error {
 			return err
 		}
 		defer c.Close()
-		text, err = discuss(c, text, strings.Join(args[1:], " "))
+		text, err = discuss(c, text, strings.Join(args[1:], " "), 0)
 		if err != nil {
 			return err
 		}
@@ -117,10 +117,10 @@ func newPlan(args []string) error {
 	}
 	fmt.Println(dim("\n🦆 drafting the plan…\n"))
 	var res rpc.PlanResult
-	if err := c.Call("plan.draft", rpc.PlanDraftParams{Goal: goal, Answers: answers, Files: absAll(files)}, &res, printDelta); err != nil {
+	if err := c.Call("plan.draft", rpc.PlanDraftParams{Goal: goal, Answers: answers, Files: absAll(files), Conversation: qs.Conversation}, &res, printDelta); err != nil {
 		return err
 	}
-	text, err := discuss(c, res.Plan, "")
+	text, err := discuss(c, res.Plan, "", res.Conversation)
 	if err != nil {
 		return err
 	}
@@ -128,7 +128,8 @@ func newPlan(args []string) error {
 }
 
 // discuss runs the push-back loop until the user saves or quits.
-func discuss(c *rpc.Client, text, feedback string) (string, error) {
+// conv is the plan's history entry; 0 starts one on the first push-back.
+func discuss(c *rpc.Client, text, feedback string, conv int) (string, error) {
 	for {
 		if feedback == "" {
 			fmt.Println()
@@ -144,9 +145,10 @@ func discuss(c *rpc.Client, text, feedback string) (string, error) {
 		}
 		fmt.Println()
 		var res rpc.PlanResult
-		if err := c.Call("plan.revise", rpc.PlanReviseParams{Text: text, Feedback: feedback}, &res, printDelta); err != nil {
+		if err := c.Call("plan.revise", rpc.PlanReviseParams{Text: text, Feedback: feedback, Conversation: conv}, &res, printDelta); err != nil {
 			return "", err
 		}
+		conv = res.Conversation
 		if res.Plan != text {
 			fmt.Println()
 			fmt.Print(res.Plan)

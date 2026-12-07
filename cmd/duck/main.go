@@ -33,8 +33,9 @@ Usage:
   duck                        open the TUI (in a terminal)
   duck tui                    open the TUI: inbox, ask, plans, write, holes,
                               config and the daemon, in one screen
-  duck ask "<question>" [--file F]... [--about N]
-                              answer using recent diffs, errors and the plan
+  duck ask "<question>" [--file F]... [--about N] [--continue | --conversation N]
+                              answer using recent diffs, errors and the plan;
+                              --continue follows up on the latest conversation
   duck watch -- <cmd>...      run a command, comment when it matters
   duck review                 review the uncommitted diff against the plan
   duck plan "<goal>" [--file F]...
@@ -51,6 +52,10 @@ Usage:
   duck init                   write DUCK.md with the repo's conventions
   duck remove                 removes everything related to duck from the directory
   duck doctor                 check configured providers
+
+  duck history                list past conversations (asks, writes, plans)
+  duck history <N>            show one conversation
+  duck history delete <N>     delete one
 
   duck inbox [dismiss <N> [reason]]
   duck holes                  list 🦆 YOUR TURN markers
@@ -87,6 +92,8 @@ func main() {
 		err = cmdRemove()
 	case "doctor":
 		err = cmdDoctor()
+	case "history":
+		err = cmdHistory(args)
 	case "inbox":
 		err = cmdInbox(args)
 	case "holes":

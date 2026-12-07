@@ -141,16 +141,33 @@ func TestDaemonEndToEnd(t *testing.T) {
 	// Ask streams the answer and sends the uncommitted diff as context.
 	os.WriteFile(filepath.Join(root, "main.go"), []byte(mainGo+"// wip\n"), 0o644)
 	var streamed strings.Builder
-	var res map[string]string
+	var res rpc.AskResult
 	if err := c.Call("ask", rpc.AskParams{Question: "why does add fail?"}, &res, func(s string) { streamed.WriteString(s) }); err != nil {
 		t.Fatal(err)
 	}
-	if streamed.String() != "The answer is 42." || res["answer"] != streamed.String() {
-		t.Fatalf("ask: %q %v", streamed.String(), res)
+	if streamed.String() != "The answer is 42." || res.Answer != streamed.String() || res.Conversation == 0 {
+		t.Fatalf("ask: %q %+v", streamed.String(), res)
 	}
 	last := fake.requests[len(fake.requests)-1]
 	if !strings.Contains(last, "why does add fail?") || !strings.Contains(last, "// wip") || !strings.Contains(last, "fake-big") {
 		t.Fatalf("ask request missing context: %s", last)
+	}
+	// Continuing the conversation sends its earlier turns; a new one does not.
+	var res2 rpc.AskResult
+	if err := c.Call("ask", rpc.AskParams{Question: "and the fix?", Conversation: res.Conversation}, &res2, nil); err != nil {
+		t.Fatal(err)
+	}
+	if last := fake.requests[len(fake.requests)-1]; res2.Conversation != res.Conversation || !strings.Contains(last, "User: why does add fail?") {
+		t.Fatalf("continue: %+v", res2)
+	}
+	var fresh rpc.AskResult
+	c.Call("ask", rpc.AskParams{Question: "unrelated"}, &fresh, nil)
+	if last := fake.requests[len(fake.requests)-1]; fresh.Conversation == res.Conversation || strings.Contains(last, "why does add fail?") {
+		t.Fatalf("new conversation leaked context: %+v", fresh)
+	}
+	var conv rpc.Conversation
+	if err := c.Call("history.get", rpc.HistoryParams{ID: res.Conversation}, &conv, nil); err != nil || len(conv.Turns) != 2 || conv.Title != "why does add fail?" {
+		t.Fatalf("history.get: %v %+v", err, conv)
 	}
 	os.WriteFile(filepath.Join(root, "main.go"), []byte(mainGo), 0o644)
 
@@ -168,6 +185,15 @@ func TestDaemonEndToEnd(t *testing.T) {
 	}
 	if _, err := patch.Apply([]byte(mainGo+"\n"), p.Files[0], nil); err != patch.ErrStale {
 		t.Fatalf("stale: %v", err)
+	}
+	// The request and its outcome are recorded in history.
+	c.Call("patch.applied", rpc.AppliedParams{ID: p.ID, Files: []rpc.AppliedFile{{Path: filepath.Join(root, "main.go"), Content: string(out)}}}, nil, nil)
+	if err := c.Call("history.get", rpc.HistoryParams{ID: p.Conversation}, &conv, nil); err != nil || conv.Kind != "write" || len(conv.Turns) != 2 || conv.Turns[1].Answer != "Applied: main.go" {
+		t.Fatalf("write history: %v %+v", err, conv)
+	}
+	var list []rpc.ConversationInfo
+	if c.Call("history.list", nil, &list, nil); len(list) != 3 || list[0].ID != p.Conversation {
+		t.Fatalf("history.list: %+v", list)
 	}
 
 	// Watching: a failing test goes through triage and lands in the inbox.

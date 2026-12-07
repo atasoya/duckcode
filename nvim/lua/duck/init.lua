@@ -139,13 +139,28 @@ end
 
 -- Actions ------------------------------------------------------------------
 
+-- Asks and reviews from this Neovim session continue one conversation, so
+-- the duck remembers what was said; :Duck new starts another.
+local conversation = nil
+
+local function remember(msg)
+  if msg.result and msg.result.conversation and msg.result.conversation ~= 0 then
+    conversation = msg.result.conversation
+  end
+end
+
+function M.new_conversation()
+  conversation = nil
+  vim.notify('🦆 new conversation')
+end
+
 function M.ask(question, opts)
   local sel = selection(opts)
   local function go(q)
     if not q or vim.trim(q) == '' then
       return
     end
-    ui.stream(client, 'ask', 'ask', { question = q, selection = sel })
+    ui.stream(client, 'ask', 'ask', { question = q, selection = sel, conversation = conversation }, remember)
   end
   if question and question ~= '' then
     go(question)
@@ -155,11 +170,13 @@ function M.ask(question, opts)
 end
 
 function M.ask_about(id)
-  ui.stream(client, 'ask about #' .. id, 'ask', { about = id })
+  ui.stream(client, 'ask about #' .. id, 'ask', { about = id, conversation = conversation }, remember)
 end
 
 function M.review()
-  ui.stream(client, 'review', 'review', nil)
+  -- An empty Lua table encodes as a JSON array, so send no params at all
+  -- until there is a conversation to continue.
+  ui.stream(client, 'review', 'review', conversation and { conversation = conversation } or nil, remember)
 end
 
 local function show_patch(params)
@@ -394,6 +411,7 @@ local subcommands = {
     M.write(args, opts)
   end,
   review = M.review,
+  new = M.new_conversation,
   inbox = M.inbox,
   act = M.act,
   plan = function(args)

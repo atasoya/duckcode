@@ -32,6 +32,7 @@ type tab int
 const (
 	tabInbox tab = iota
 	tabAsk
+	tabHistory
 	tabPlans
 	tabWrite
 	tabHoles
@@ -40,7 +41,7 @@ const (
 	numTabs
 )
 
-var tabNames = [numTabs]string{"Inbox", "Ask", "Plans", "Write", "Holes", "Config", "System"}
+var tabNames = [numTabs]string{"Inbox", "Ask", "History", "Plans", "Write", "Holes", "Config", "System"}
 
 // pane is one tab. Every pane sees every non-key message, and key messages
 // only while it is the active tab.
@@ -88,7 +89,7 @@ type (
 func newModel(s *session) *Model {
 	m := &Model{s: s}
 	m.panes = [numTabs]pane{
-		newInbox(), newAsk(), newPlans(), newWrite(), newHoles(), newConfig(), newSystem(),
+		newInbox(), newAsk(), newHistory(), newPlans(), newWrite(), newHoles(), newConfig(), newSystem(),
 	}
 	return m
 }
@@ -181,7 +182,7 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		}
 		return flash("cancelled", false)
 	}
-	// tab, shift+tab and alt+N switch tabs everywhere. Plain keys (q, 1-7)
+	// tab, shift+tab and alt+N switch tabs everywhere. Plain keys (q, digits)
 	// only when the pane is not typing or in a modal step.
 	active := m.panes[m.tab]
 	next := m.tab
@@ -277,9 +278,9 @@ func (m *Model) footer() string {
 	}
 	help := m.panes[m.tab].help()
 	if m.panes[m.tab].typing() {
-		help += "  ·  tab/alt+1-7 switch  ·  ctrl+c quit"
+		help += fmt.Sprintf("  ·  tab/alt+1-%d switch  ·  ctrl+c quit", numTabs)
 	} else {
-		help += "  ·  1-7 switch  ·  q quit"
+		help += fmt.Sprintf("  ·  1-%d switch  ·  q quit", numTabs)
 	}
 	return truncate(line, m.width) + "\n" + truncate(styleDim.Render(help), m.width)
 }

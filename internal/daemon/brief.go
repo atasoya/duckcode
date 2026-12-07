@@ -69,6 +69,7 @@ type briefOpts struct {
 	selection *rpc.Selection
 	files     []string
 	about     *rpc.Item
+	thread    []rpc.Turn // the conversation this request continues
 }
 
 // brief renders what the duck knows right now as prompt context.
@@ -122,11 +123,7 @@ func (d *Daemon) brief(snap duckctx.Snapshot, inbox []rpc.Item, o briefOpts) str
 		recent = append(recent, itemText(inbox[i]))
 	}
 	s.add("Recent duck comments", strings.Join(recent, "\n\n"))
-	var hist []string
-	for _, h := range snap.History {
-		hist = append(hist, "User: "+duckctx.Redact(h.Question)+"\nDuck: "+capHead(duckctx.Redact(h.Answer), 3000))
-	}
-	s.add("Recent conversation", strings.Join(hist, "\n\n"))
+	s.add("This conversation so far", thread(o.thread))
 	return s.String()
 }
 
@@ -190,4 +187,17 @@ func (d *Daemon) fileContents(files []string, budget int) string {
 		fmt.Fprintf(&b, "### %s\n```\n%s\n```\n\n", rel, duckctx.Redact(strings.TrimRight(string(data), "\n")))
 	}
 	return b.String()
+}
+
+// thread renders the last turns of a conversation, oldest first.
+func thread(turns []rpc.Turn) string {
+	const keep = 10
+	if len(turns) > keep {
+		turns = turns[len(turns)-keep:]
+	}
+	var out []string
+	for _, t := range turns {
+		out = append(out, "User: "+duckctx.Redact(t.Question)+"\nDuck: "+capHead(duckctx.Redact(t.Answer), 3000))
+	}
+	return capTail(strings.Join(out, "\n\n"), 30000)
 }

@@ -29,11 +29,6 @@ type Command struct {
 	Ended   time.Time
 }
 
-type Exchange struct {
-	Question string
-	Answer   string
-}
-
 type Snapshot struct {
 	Root        string
 	Saves       []Save
@@ -42,7 +37,6 @@ type Snapshot struct {
 	Cursor      rpc.CursorEvent
 	Open        []string
 	Command     Command
-	History     []Exchange
 	Rejections  []string
 	Dismissals  []string
 }
@@ -54,10 +48,9 @@ type Store struct {
 }
 
 const (
-	keepSaves   = 8
-	keepErrors  = 10
-	keepHistory = 3
-	keepOutput  = 200
+	keepSaves  = 8
+	keepErrors = 10
+	keepOutput = 200
 )
 
 func NewStore(root string) *Store {
@@ -73,7 +66,6 @@ func (s *Store) Snap() Snapshot {
 	c.Saves = append([]Save(nil), s.Saves...)
 	c.Errors = append([]string(nil), s.Errors...)
 	c.Open = append([]string(nil), s.Open...)
-	c.History = append([]Exchange(nil), s.History...)
 	c.Rejections = append([]string(nil), s.Rejections...)
 	c.Dismissals = append([]string(nil), s.Dismissals...)
 	c.Diagnostics = make(map[string][]rpc.Diagnostic, len(s.Diagnostics))
@@ -201,13 +193,6 @@ func (s *Store) EndCommand(code int) {
 	s.Command.Code = code
 	s.Command.Tail = s.OutputTail(80)
 	s.Command.Ended = time.Now()
-}
-
-func (s *Store) AddExchange(q, a string) {
-	s.History = append(s.History, Exchange{q, a})
-	if len(s.History) > keepHistory {
-		s.History = s.History[len(s.History)-keepHistory:]
-	}
 }
 
 func (s *Store) AddRejection(reason string) {

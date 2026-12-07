@@ -140,7 +140,9 @@ func applyAccepted(c *rpc.Client, p rpc.Patch, accepted [][]bool) error {
 	}
 	if len(writes) > 0 {
 		// Tell the daemon first, so it doesn't review its own patch as an edit.
-		c.Call("patch.applied", patch.Applied(writes), nil, nil)
+		applied := patch.Applied(writes)
+		applied.ID = p.ID
+		c.Call("patch.applied", applied, nil, nil)
 	}
 	for _, w := range writes {
 		if err := w.Save(); err != nil {

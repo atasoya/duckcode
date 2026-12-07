@@ -24,6 +24,8 @@ func cmdAsk(args []string) error {
 	var files stringList
 	fs.Var(&files, "file", "include this file (repeatable)")
 	about := fs.Int("about", 0, "ask about inbox item N")
+	cont := fs.Bool("continue", false, "continue the latest ask conversation")
+	convID := fs.Int("conversation", 0, "continue conversation N (see duck history)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -37,9 +39,86 @@ func cmdAsk(args []string) error {
 		return err
 	}
 	defer c.Close()
-	err = c.Call("ask", rpc.AskParams{Question: q, Files: absAll(files), About: *about}, nil, printDelta)
+	conv := *convID
+	if *cont && conv == 0 {
+		if conv, err = latestAsk(c); err != nil {
+			return err
+		}
+	}
+	var res rpc.AskResult
+	err = c.Call("ask", rpc.AskParams{Question: q, Files: absAll(files), About: *about, Conversation: conv}, &res, printDelta)
 	fmt.Println()
+	if err == nil && res.Conversation != 0 {
+		fmt.Println(dim(fmt.Sprintf("conversation #%d · duck ask --continue to follow up", res.Conversation)))
+	}
 	return err
+}
+
+// latestAsk is the most recent ask conversation, or 0 when there is none.
+func latestAsk(c *rpc.Client) (int, error) {
+	var list []rpc.ConversationInfo
+	if err := c.Call("history.list", nil, &list, nil); err != nil {
+		return 0, err
+	}
+	for _, it := range list {
+		if it.Kind == "ask" {
+			return it.ID, nil
+		}
+	}
+	return 0, nil
+}
+
+func cmdHistory(args []string) error {
+	c, err := dial()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if len(args) == 0 {
+		var list []rpc.ConversationInfo
+		if err := c.Call("history.list", nil, &list, nil); err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Println("No history yet.")
+			return nil
+		}
+		for _, it := range list {
+			fmt.Printf("%s %-5s %s  %s\n", bold(fmt.Sprintf("#%-4d", it.ID)), it.Kind, it.Title,
+				dim(fmt.Sprintf("%d turn%s · %s", it.Turns, plural(it.Turns), it.Updated.Local().Format("Jan 2 15:04"))))
+		}
+		fmt.Println(dim("\nduck history N  ·  duck ask --conversation N \"...\"  ·  duck history delete N"))
+		return nil
+	}
+	if args[0] == "delete" {
+		if len(args) != 2 {
+			return errors.New("usage: duck history delete <N>")
+		}
+		id, err := strconv.Atoi(strings.TrimPrefix(args[1], "#"))
+		if err != nil {
+			return err
+		}
+		return c.Call("history.delete", rpc.HistoryParams{ID: id}, nil, nil)
+	}
+	id, err := strconv.Atoi(strings.TrimPrefix(args[0], "#"))
+	if err != nil {
+		return errors.New("usage: duck history [N | delete N]")
+	}
+	var conv rpc.Conversation
+	if err := c.Call("history.get", rpc.HistoryParams{ID: id}, &conv, nil); err != nil {
+		return err
+	}
+	fmt.Printf("%s %s %s\n", bold(fmt.Sprintf("#%d", conv.ID)), conv.Kind, bold(conv.Title))
+	for _, t := range conv.Turns {
+		fmt.Println(dim("\n" + t.Time.Local().Format("Jan 2 15:04") + " · " + t.Kind))
+		if t.Question != "" {
+			fmt.Println(yellow("you › ") + t.Question)
+		}
+		if t.Answer != "" {
+			fmt.Println(green("🦆 › ") + t.Answer)
+		}
+	}
+	return nil
 }
 
 func absAll(files []string) []string {
@@ -334,4 +413,11 @@ func cmdRemove() error {
 	}
 	fmt.Println(green("Removed .duck/") + ". Run `duck init` to set this project up again.")
 	return nil
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

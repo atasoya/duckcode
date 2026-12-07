@@ -23,6 +23,7 @@ import (
 	"time"
 
 	duckctx "github.com/atasoya/duckcode/internal/context"
+	"github.com/atasoya/duckcode/internal/history"
 	"github.com/atasoya/duckcode/internal/llm"
 	"github.com/atasoya/duckcode/internal/rpc"
 	"github.com/atasoya/duckcode/internal/trigger"
@@ -47,6 +48,7 @@ type Daemon struct {
 	volume       string
 	subs         map[*conn]int64
 	patches      map[int]rpc.Patch
+	history      *history.Store
 	nextPatch    int
 	failedBefore map[string]bool
 	inflight     map[string]*inflight // triage calls by trigger key
@@ -127,6 +129,7 @@ func Run(root string) error {
 		volume:       cfg.Volume,
 		subs:         map[*conn]int64{},
 		patches:      map[int]rpc.Patch{},
+		history:      history.Open(root),
 		failedBefore: map[string]bool{},
 		inflight:     map[string]*inflight{},
 		head:         duckctx.HeadCommit(root),

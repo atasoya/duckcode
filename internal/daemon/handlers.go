@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +31,7 @@ func (d *Daemon) handle(c *conn, req rpc.Request) {
 	case "ask":
 		result, err = d.ask(ctx, r, req)
 	case "review":
-		result, err = d.review(ctx, r)
+		result, err = d.review(ctx, r, req)
 	case "plan.questions":
 		result, err = d.planQuestions(ctx, req)
 	case "plan.draft":
@@ -51,11 +52,13 @@ func (d *Daemon) handle(c *conn, req rpc.Request) {
 	case "patch.reject":
 		var p rpc.RejectParams
 		if p, err = decode[rpc.RejectParams](req.Params); err == nil {
-			d.do(func() {
+			var conv int
+			d.query(func() {
 				old, ok := d.patches[p.ID]
 				if !ok {
 					return
 				}
+				conv = old.Conversation
 				// A bare rejection still counts: the duck should not propose
 				// the same thing again even without a stated reason.
 				rej := old.Reason
@@ -64,15 +67,29 @@ func (d *Daemon) handle(c *conn, req rpc.Request) {
 				}
 				d.store.AddRejection(rej)
 			})
+			if conv != 0 {
+				answer := "Rejected."
+				if p.Reason != "" {
+					answer = "Rejected: " + p.Reason
+				}
+				d.note(conv, rpc.Turn{Kind: "outcome", Answer: answer})
+			}
 		}
 	case "patch.applied":
 		var p rpc.AppliedParams
 		if p, err = decode[rpc.AppliedParams](req.Params); err == nil {
+			var conv int
+			var files []string
 			d.query(func() {
 				for _, f := range p.Files {
 					d.store.Expect(d.store.Rel(f.Path), f.Content)
+					files = append(files, d.store.Rel(f.Path))
 				}
+				conv = d.patches[p.ID].Conversation
 			})
+			if p.ID != 0 && conv != 0 {
+				d.note(conv, rpc.Turn{Kind: "outcome", Answer: "Applied: " + strings.Join(files, ", ")})
+			}
 		}
 	case "init":
 		result, err = d.init(ctx, r)
@@ -99,6 +116,18 @@ func (d *Daemon) handle(c *conn, req rpc.Request) {
 			r.event("inbox", inboxEvent{InboxResult: rpc.InboxResult{Items: d.visible(), Volume: d.volume}})
 		})
 		return // stays open until the connection closes
+	case "history.list":
+		result = d.history.List()
+	case "history.get":
+		var p rpc.HistoryParams
+		if p, err = decode[rpc.HistoryParams](req.Params); err == nil {
+			result, err = d.history.Get(p.ID)
+		}
+	case "history.delete":
+		var p rpc.HistoryParams
+		if p, err = decode[rpc.HistoryParams](req.Params); err == nil {
+			err = d.history.Delete(p.ID)
+		}
 	case "holes":
 		result = d.holes()
 	case "status":
@@ -159,6 +188,10 @@ func (d *Daemon) ask(ctx context.Context, r reply, req rpc.Request) (any, error)
 	if p.About != 0 && about == nil {
 		return nil, fmt.Errorf("no inbox item %d", p.About)
 	}
+	conv, err := d.thread(p.Conversation)
+	if err != nil {
+		return nil, err
+	}
 	q := p.Question
 	if q == "" {
 		q = "Tell me more about this comment: what's going on and what should I check?"
@@ -167,32 +200,74 @@ func (d *Daemon) ask(ctx context.Context, r reply, req rpc.Request) (any, error)
 	if about != nil && about.File != "" {
 		files = append(files, about.File)
 	}
-	user := d.brief(snap, inbox, briefOpts{selection: p.Selection, files: files, about: about}) + "\n# Question\n\n" + duckctx.Redact(q)
+	user := d.brief(snap, inbox, briefOpts{selection: p.Selection, files: files, about: about, thread: conv.Turns}) + "\n# Question\n\n" + duckctx.Redact(q)
 	answer, err := client.Stream(ctx, llm.Review, d.system(cfg, "ask", nil), user, r.delta)
 	if err != nil {
 		return nil, err
 	}
-	d.do(func() { d.store.AddExchange(q, answer) })
-	return map[string]string{"answer": answer}, nil
+	shown := q
+	if about != nil {
+		shown = strings.TrimSpace(fmt.Sprintf("[about #%d %s] %s", about.ID, about.Title, p.Question))
+	}
+	id, err := d.record(conv.ID, "ask", shown, rpc.Turn{Kind: "ask", Question: shown, Answer: answer})
+	return rpc.AskResult{Answer: answer, Conversation: id}, err
 }
 
-func (d *Daemon) review(ctx context.Context, r reply) (any, error) {
+// thread loads the conversation a request continues; id 0 is a new one.
+func (d *Daemon) thread(id int) (rpc.Conversation, error) {
+	if id == 0 {
+		return rpc.Conversation{}, nil
+	}
+	return d.history.Get(id)
+}
+
+// record appends t to conversation id, or starts a conversation of kind
+// titled title when id is 0. It returns the conversation's id.
+func (d *Daemon) record(id int, kind, title string, t rpc.Turn) (int, error) {
+	if id != 0 {
+		_, err := d.history.Append(id, t)
+		return id, err
+	}
+	c, err := d.history.Start(kind, title, t)
+	return c.ID, err
+}
+
+// note records an outcome; history is a record, so a failure is only logged.
+func (d *Daemon) note(id int, t rpc.Turn) {
+	if _, err := d.history.Append(id, t); err != nil {
+		log.Printf("history: %v", err)
+	}
+}
+
+func (d *Daemon) review(ctx context.Context, r reply, req rpc.Request) (any, error) {
+	var p rpc.ReviewParams
+	if len(req.Params) > 0 && string(req.Params) != "null" {
+		var err error
+		if p, err = decode[rpc.ReviewParams](req.Params); err != nil {
+			return nil, err
+		}
+	}
 	if strings.TrimSpace(duckctx.WorkingDiff(d.root)) == "" {
 		r.delta("Nothing uncommitted to review.\n")
-		return nil, nil
+		return rpc.AskResult{Conversation: p.Conversation}, nil
 	}
 	client, cfg, err := d.client()
 	if err != nil {
 		return nil, err
 	}
+	conv, err := d.thread(p.Conversation)
+	if err != nil {
+		return nil, err
+	}
+	const q = "Review my uncommitted changes."
 	snap, inbox, _ := d.snapshot(0)
-	user := d.brief(snap, inbox, briefOpts{diff: true}) + "\n# Request\n\nReview my uncommitted changes."
+	user := d.brief(snap, inbox, briefOpts{diff: true, thread: conv.Turns}) + "\n# Request\n\n" + q
 	out, err := client.Stream(ctx, llm.Review, d.system(cfg, "review", nil), user, r.delta)
 	if err != nil {
 		return nil, err
 	}
-	d.do(func() { d.store.AddExchange("Review my uncommitted changes.", out) })
-	return nil, nil
+	id, err := d.record(conv.ID, "ask", "Review of uncommitted changes", rpc.Turn{Kind: "review", Question: q, Answer: out})
+	return rpc.AskResult{Answer: out, Conversation: id}, err
 }
 
 func (d *Daemon) planContext(files []string) string {
@@ -227,7 +302,8 @@ func (d *Daemon) planQuestions(ctx context.Context, req rpc.Request) (any, error
 	if len(qs) > 4 {
 		qs = qs[:4]
 	}
-	return rpc.PlanQuestionsResult{Questions: qs}, nil
+	id, err := d.record(0, "plan", p.Goal, rpc.Turn{Kind: "plan", Question: p.Goal, Answer: strings.Join(qs, "\n")})
+	return rpc.PlanQuestionsResult{Questions: qs, Conversation: id}, err
 }
 
 func (d *Daemon) planDraft(ctx context.Context, r reply, req rpc.Request) (any, error) {
@@ -249,7 +325,12 @@ func (d *Daemon) planDraft(ctx context.Context, r reply, req rpc.Request) (any, 
 		return nil, err
 	}
 	text := cleanPlan(out)
-	return rpc.PlanResult{Plan: text, Path: plan.PathFor(d.root, plan.Parse(text).Title)}, nil
+	asked := "Draft the plan for: " + p.Goal
+	if qa.Len() > 0 {
+		asked = strings.TrimSpace(qa.String())
+	}
+	id, err := d.record(p.Conversation, "plan", p.Goal, rpc.Turn{Kind: "plan", Question: asked, Answer: text})
+	return rpc.PlanResult{Plan: text, Path: plan.PathFor(d.root, plan.Parse(text).Title), Conversation: id}, err
 }
 
 // cleanPlan strips a code fence or preamble the model may have added.
@@ -283,7 +364,13 @@ func (d *Daemon) planRevise(ctx context.Context, r reply, req rpc.Request) (any,
 		res.Reply = strings.TrimSpace(out[:strings.Index(out, "```")])
 	}
 	r.delta(res.Reply + "\n")
-	return res, nil
+	answer := res.Reply
+	if res.Plan != p.Text {
+		answer += "\n\n" + res.Plan
+	}
+	title := "Revise " + plan.Parse(p.Text).Title
+	res.Conversation, err = d.record(p.Conversation, "plan", title, rpc.Turn{Kind: "plan", Question: p.Feedback, Answer: answer})
+	return res, err
 }
 
 var stepTargetRe = regexp.MustCompile(`(?i)^\s*(?:plan\s+)?step\s+(\d+)\s*$|^\s*next(?:\s+step)?\s*$`)
@@ -374,6 +461,23 @@ func (d *Daemon) write(ctx context.Context, req rpc.Request) (any, error) {
 		}
 		user += "\n\n# Your previous reply could not be used\n\n" + err.Error() + "\n\nReply again in the exact output format, copying SEARCH lines verbatim from the files shown."
 	}
+	asked := p.Target
+	if about != nil {
+		asked = strings.TrimSpace(fmt.Sprintf("[about #%d %s] %s", about.ID, about.Title, p.Target))
+	}
+	var paths []string
+	for _, f := range pt.Files {
+		hunks := "1 hunk"
+		if len(f.Hunks) != 1 {
+			hunks = fmt.Sprintf("%d hunks", len(f.Hunks))
+		}
+		paths = append(paths, fmt.Sprintf("%s (%s)", f.Path, hunks))
+	}
+	conv, err := d.record(0, "write", asked, rpc.Turn{Kind: "write", Question: asked, Answer: pt.Reason + "\nFiles: " + strings.Join(paths, ", ")})
+	if err != nil {
+		log.Printf("history: %v", err)
+	}
+	pt.Conversation = conv
 	d.query(func() {
 		d.nextPatch++
 		pt.ID = d.nextPatch

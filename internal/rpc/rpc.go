@@ -97,9 +97,37 @@ type FilePatch struct {
 }
 
 type Patch struct {
-	ID     int         `json:"id"`
-	Reason string      `json:"reason"`
-	Files  []FilePatch `json:"files"`
+	ID           int         `json:"id"`
+	Reason       string      `json:"reason"`
+	Files        []FilePatch `json:"files"`
+	Conversation int         `json:"conversation,omitempty"` // history entry recording it
+}
+
+// Turn is one exchange in a conversation.
+type Turn struct {
+	Kind     string    `json:"kind"` // ask, review, write, outcome, plan
+	Question string    `json:"question,omitempty"`
+	Answer   string    `json:"answer,omitempty"`
+	Time     time.Time `json:"time"`
+}
+
+// Conversation is one history entry: an ask thread, a write request or a
+// plan session.
+type Conversation struct {
+	ID      int       `json:"id"`
+	Kind    string    `json:"kind"` // ask, write, plan
+	Title   string    `json:"title"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+	Turns   []Turn    `json:"turns"`
+}
+
+type ConversationInfo struct {
+	ID      int       `json:"id"`
+	Kind    string    `json:"kind"`
+	Title   string    `json:"title"`
+	Turns   int       `json:"turns"`
+	Updated time.Time `json:"updated"`
 }
 
 type Hole struct {
@@ -115,6 +143,14 @@ type (
 		Selection *Selection `json:"selection,omitempty"`
 		Files     []string   `json:"files,omitempty"`
 		About     int        `json:"about,omitempty"` // inbox item id
+		// Conversation continues a history entry; 0 starts a new one.
+		Conversation int `json:"conversation,omitempty"`
+	}
+	ReviewParams struct {
+		Conversation int `json:"conversation,omitempty"`
+	}
+	HistoryParams struct {
+		ID int `json:"id"`
 	}
 	WriteParams struct {
 		Target    string     `json:"target"`
@@ -131,13 +167,15 @@ type (
 		A string `json:"a"`
 	}
 	PlanDraftParams struct {
-		Goal    string   `json:"goal"`
-		Answers []QA     `json:"answers"`
-		Files   []string `json:"files,omitempty"`
+		Goal         string   `json:"goal"`
+		Answers      []QA     `json:"answers"`
+		Files        []string `json:"files,omitempty"`
+		Conversation int      `json:"conversation,omitempty"`
 	}
 	PlanReviseParams struct {
-		Text     string `json:"text"`
-		Feedback string `json:"feedback"`
+		Text         string `json:"text"`
+		Feedback     string `json:"feedback"`
+		Conversation int    `json:"conversation,omitempty"`
 	}
 	RejectParams struct {
 		ID     int    `json:"id"`
@@ -150,6 +188,7 @@ type (
 		Content string `json:"content"`
 	}
 	AppliedParams struct {
+		ID    int           `json:"id,omitempty"` // patch id, to record the outcome
 		Files []AppliedFile `json:"files"`
 	}
 	DismissParams struct {
@@ -189,13 +228,19 @@ type (
 
 // Results.
 type (
+	AskResult struct {
+		Answer       string `json:"answer"`
+		Conversation int    `json:"conversation"`
+	}
 	PlanQuestionsResult struct {
-		Questions []string `json:"questions"`
+		Questions    []string `json:"questions"`
+		Conversation int      `json:"conversation,omitempty"`
 	}
 	PlanResult struct {
-		Reply string `json:"reply,omitempty"`
-		Plan  string `json:"plan"`
-		Path  string `json:"path,omitempty"`
+		Reply        string `json:"reply,omitempty"`
+		Plan         string `json:"plan"`
+		Path         string `json:"path,omitempty"`
+		Conversation int    `json:"conversation,omitempty"`
 	}
 	PlanInfo struct {
 		Path   string `json:"path"`

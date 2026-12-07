@@ -45,12 +45,14 @@ type plansPane struct {
 	reply     string // the duck's last answer to push-back
 	log       logView
 	busy      string // what the duck is doing, "" when idle
+	conv      int    // this planning session's history entry
 }
 
 type (
 	planQuestionsMsg struct {
-		qs  []string
-		err error
+		qs   []string
+		conv int
+		err  error
 	}
 	planDraftMsg struct {
 		res rpc.PlanResult
@@ -116,7 +118,7 @@ func (p *plansPane) update(m *Model, msg tea.Msg) tea.Cmd {
 			p.mode = planList
 			return fail(msg.err)
 		}
-		p.questions = msg.qs
+		p.questions, p.conv = msg.qs, msg.conv
 		if len(p.questions) == 0 {
 			return p.draftPlan(m)
 		}
@@ -130,7 +132,7 @@ func (p *plansPane) update(m *Model, msg tea.Msg) tea.Cmd {
 			p.mode = planList
 			return fail(msg.err)
 		}
-		p.draft, p.draftPath, p.reply = msg.res.Plan, msg.res.Path, ""
+		p.draft, p.draftPath, p.reply, p.conv = msg.res.Plan, msg.res.Path, "", msg.res.Conversation
 		p.log.follow = false
 		p.log.set(p.draft)
 		p.log.vp.GotoTop()
@@ -140,7 +142,7 @@ func (p *plansPane) update(m *Model, msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			return fail(msg.err)
 		}
-		p.reply = msg.res.Reply
+		p.reply, p.conv = msg.res.Reply, msg.res.Conversation
 		if msg.res.Plan != p.draft {
 			p.draft = msg.res.Plan
 			p.log.set(p.draft)
@@ -272,7 +274,7 @@ func (p *plansPane) detailKey(m *Model, key string) tea.Cmd {
 		}
 	case "r":
 		p.mode = planDraft
-		p.draft, p.draftPath, p.reply = pl.Text, p.path, ""
+		p.draft, p.draftPath, p.reply, p.conv = pl.Text, p.path, "", 0
 		p.log.follow = false
 		p.log.set(p.draft)
 		p.input.Reset()
@@ -336,7 +338,7 @@ func (p *plansPane) inputKey(m *Model, k tea.KeyPressMsg) tea.Cmd {
 			return func() tea.Msg {
 				var res rpc.PlanQuestionsResult
 				err := m.s.call("plan.questions", params, &res, "")
-				return planQuestionsMsg{res.Questions, err}
+				return planQuestionsMsg{res.Questions, res.Conversation, err}
 			}
 		case planAnswer:
 			p.answers = append(p.answers, rpc.QA{Q: p.questions[len(p.answers)], A: text})
@@ -354,7 +356,7 @@ func (p *plansPane) inputKey(m *Model, k tea.KeyPressMsg) tea.Cmd {
 			p.input.Blur()
 			p.busy = "revising…"
 			p.reply = ""
-			params := rpc.PlanReviseParams{Text: p.draft, Feedback: text}
+			params := rpc.PlanReviseParams{Text: p.draft, Feedback: text, Conversation: p.conv}
 			return func() tea.Msg {
 				var res rpc.PlanResult
 				err := m.s.call("plan.revise", params, &res, "")
@@ -373,7 +375,7 @@ func (p *plansPane) draftPlan(m *Model) tea.Cmd {
 	p.busy = "drafting the plan…"
 	p.log.follow = true
 	p.log.set("")
-	params := rpc.PlanDraftParams{Goal: p.goal, Answers: p.answers, Files: p.files}
+	params := rpc.PlanDraftParams{Goal: p.goal, Answers: p.answers, Files: p.files, Conversation: p.conv}
 	return func() tea.Msg {
 		var res rpc.PlanResult
 		err := m.s.call("plan.draft", params, &res, "plan")

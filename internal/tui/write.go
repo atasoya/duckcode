@@ -285,7 +285,9 @@ func (p *writePane) finish(m *Model) tea.Cmd {
 		}
 		if len(writes) > 0 {
 			// Tell the daemon first, so it doesn't review its own patch as an edit.
-			m.s.call("patch.applied", patch.Applied(writes), nil, "")
+			applied := patch.Applied(writes)
+			applied.ID = pt.ID
+			m.s.call("patch.applied", applied, nil, "")
 		}
 		var out []string
 		for _, w := range writes {
