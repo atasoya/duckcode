@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 
@@ -18,6 +19,9 @@ type Provider struct {
 	APIKeyEnv   string `toml:"api_key_env"`
 	TriageModel string `toml:"triage_model"`
 	ReviewModel string `toml:"review_model"`
+	// Via is "" for the Messages API at BaseURL, or "claude-code" to run
+	// replies through the installed Claude Code CLI (subscription login).
+	Via string `toml:"via"`
 }
 
 type Config struct {
@@ -38,6 +42,11 @@ var presets = map[string]Provider{
 		TriageModel: "claude-haiku-5-5",
 		ReviewModel: "claude-sonnet-5-5",
 	},
+	"claude-code": {
+		Via:         viaClaudeCode,
+		TriageModel: "haiku",
+		ReviewModel: "sonnet",
+	},
 	"deepseek": {
 		BaseURL:     "https://api.deepseek.com/anthropic",
 		APIKeyEnv:   "DEEPSEEK_API_KEY",
@@ -50,7 +59,7 @@ var presets = map[string]Provider{
 }
 
 // presetOrder decides which provider is the default when the config names none.
-var presetOrder = []string{"claude", "deepseek", "mimo"}
+var presetOrder = []string{"claude", "claude-code", "deepseek", "mimo"}
 
 func ConfigPath() string {
 	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
@@ -72,8 +81,9 @@ func LoadConfig() (*Config, error) {
 	for name, preset := range presets {
 		p, ok := cfg.Providers[name]
 		if !ok {
-			// Unconfigured presets are only offered when their key is present.
-			if os.Getenv(preset.APIKeyEnv) == "" {
+			// Unconfigured presets are only offered when their key is present,
+			// or, for the CLI route, when the CLI is installed.
+			if !presetAvailable(preset) {
 				continue
 			}
 		}
@@ -108,6 +118,14 @@ func LoadConfig() (*Config, error) {
 	return cfg, nil
 }
 
+func presetAvailable(p Provider) bool {
+	if p.Via == viaClaudeCode {
+		_, err := exec.LookPath("claude")
+		return err == nil
+	}
+	return os.Getenv(p.APIKeyEnv) != ""
+}
+
 func oneOf(v, def string, others ...string) string {
 	for _, o := range others {
 		if v == o {
@@ -128,6 +146,15 @@ func (c *Config) ProviderNames() []string {
 
 // Validate reports what is missing for a provider before any request is made.
 func (p Provider) Validate() error {
+	if p.Via == viaClaudeCode {
+		if p.TriageModel == "" || p.ReviewModel == "" {
+			return errors.New("triage_model and review_model must both be set")
+		}
+		if _, err := exec.LookPath("claude"); err != nil {
+			return errNoCLI
+		}
+		return nil
+	}
 	switch {
 	case p.BaseURL == "":
 		return errors.New("base_url is not set")

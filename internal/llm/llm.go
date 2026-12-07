@@ -55,6 +55,9 @@ func (c *Client) model(t Tier) string {
 // Stream sends one plain message and streams the text of the reply to onDelta
 // (which may be nil). It returns the full text.
 func (c *Client) Stream(ctx context.Context, t Tier, system, user string, onDelta func(string)) (string, error) {
+	if c.provider.Via == viaClaudeCode {
+		return c.streamCLI(ctx, t, system, user, onDelta)
+	}
 	maxTokens := int64(16000)
 	if t == Triage {
 		maxTokens = 4000
@@ -97,6 +100,9 @@ func (c *Client) Stream(ctx context.Context, t Tier, system, user string, onDelt
 
 // Ping sends the smallest useful request to a model, for duck doctor.
 func (c *Client) Ping(ctx context.Context, t Tier) (time.Duration, error) {
+	if c.provider.Via == viaClaudeCode {
+		return c.pingCLI(ctx, t)
+	}
 	start := time.Now()
 	_, err := c.api.Messages.New(ctx, anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model(t)),

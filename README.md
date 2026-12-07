@@ -32,7 +32,7 @@ Add the inbox count to lualine with `{ require('duck').status }`.
 
 ## Providers
 
-duck works with any provider that speaks the Anthropic Messages API. Out of the box it knows Claude (API key), DeepSeek and Xiaomi MiMo Token Plan. With no config file, it uses whichever of `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY` or `MIMO_API_KEY` is set.
+duck works with any provider that speaks the Anthropic Messages API. Out of the box it knows Claude (API key or your Claude subscription via the CLI), DeepSeek and Xiaomi MiMo Token Plan. With no config file, it uses whichever of `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY` or `MIMO_API_KEY` is set.
 
 Config lives at `~/.config/duck/config.toml`, never in the repo. It stores the name of the environment variable that holds each key, not the key:
 
@@ -63,7 +63,18 @@ review_model = "..."
 
 Run `duck doctor` after changing it: it sends a tiny request to each model and tells you whether the key, base URL or model name is wrong.
 
-Claude.ai subscription login is not supported; use an API key.
+### Claude subscription (Pro / Max)
+
+Set `via = "claude-code"` to run replies through the Claude Code CLI you already have installed and signed in. duck never reads your subscription login; the CLI handles it. Tools are turned off for these calls, so the model can only reply with text.
+
+```toml
+[providers.claude-code]
+via = "claude-code"
+triage_model = "haiku"   # or a full model name
+review_model = "sonnet"
+```
+
+It is offered automatically when `claude` is on your PATH, with no config file needed. Calls go through your subscription's usage limits, not API billing, and are slower than the API.
 
 ## Commands
 
