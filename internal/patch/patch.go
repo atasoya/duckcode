@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	duckctx "github.com/atasoya/duckcode/internal/context"
 	"github.com/atasoya/duckcode/internal/rpc"
 )
 
@@ -247,4 +248,68 @@ func Render(path string, h rpc.Hunk) string {
 		b.WriteString("+" + l + "\n")
 	}
 	return b.String()
+}
+
+// Write is one file a reviewed patch will write.
+type Write struct {
+	Path    string // absolute
+	Content []byte
+	Mode    os.FileMode
+}
+
+// Save writes the file, creating its directory.
+func (w Write) Save() error {
+	if err := os.MkdirAll(filepath.Dir(w.Path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(w.Path, w.Content, w.Mode)
+}
+
+// Prepare applies the accepted hunks of p to the files under root, in memory.
+// Files outside root and stale files are refused, with a reason each; the
+// rest come back as writes for the client to save.
+func Prepare(root string, p rpc.Patch, accepted [][]bool) (writes []Write, refused []string, err error) {
+	for fi, f := range p.Files {
+		touched := false
+		for _, a := range accepted[fi] {
+			touched = touched || a
+		}
+		if !touched {
+			continue
+		}
+		// The patch came over RPC; keep its paths inside the repo.
+		rel := duckctx.Rel(root, f.Path)
+		if rel == "" {
+			refused = append(refused, fmt.Sprintf("%s: outside the repo", f.Path))
+			continue
+		}
+		path := filepath.Join(root, rel)
+		current, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			current = nil
+		} else if err != nil {
+			return nil, nil, err
+		}
+		out, err := Apply(current, f, accepted[fi])
+		if err != nil {
+			refused = append(refused, fmt.Sprintf("%s: %v", rel, err))
+			continue
+		}
+		mode := os.FileMode(0o644)
+		if info, err := os.Stat(path); err == nil {
+			mode = info.Mode()
+		}
+		writes = append(writes, Write{Path: path, Content: out, Mode: mode})
+	}
+	return writes, refused, nil
+}
+
+// Applied is what the daemon is told before the writes are saved, so it does
+// not mistake them for the user's edits.
+func Applied(writes []Write) rpc.AppliedParams {
+	var a rpc.AppliedParams
+	for _, w := range writes {
+		a.Files = append(a.Files, rpc.AppliedFile{Path: w.Path, Content: string(w.Content)})
+	}
+	return a
 }

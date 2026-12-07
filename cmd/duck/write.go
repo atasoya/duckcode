@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	duckctx "github.com/atasoya/duckcode/internal/context"
 	"github.com/atasoya/duckcode/internal/patch"
 	"github.com/atasoya/duckcode/internal/rpc"
 )
@@ -135,61 +134,19 @@ func editLines(lines []string, path string) ([]string, error) {
 // applyAccepted writes accepted hunks. This is the only place the CLI writes
 // source files, and only after the user said yes.
 func applyAccepted(c *rpc.Client, p rpc.Patch, accepted [][]bool) error {
-	r := root()
-	var failed []string
-	type write struct {
-		path string
-		out  []byte
-		mode os.FileMode
-	}
-	var writes []write
-	var applied rpc.AppliedParams
-	for fi, f := range p.Files {
-		touched := false
-		for _, a := range accepted[fi] {
-			touched = touched || a
-		}
-		if !touched {
-			continue
-		}
-		// The patch came over RPC; keep its paths inside the repo.
-		if rel := duckctx.Rel(r, f.Path); rel == "" {
-			failed = append(failed, fmt.Sprintf("%s: outside the repo", f.Path))
-			continue
-		} else {
-			f.Path = rel
-		}
-		path := filepath.Join(r, f.Path)
-		current, err := os.ReadFile(path)
-		if os.IsNotExist(err) {
-			current = nil
-		} else if err != nil {
-			return err
-		}
-		out, err := patch.Apply(current, f, accepted[fi])
-		if err != nil {
-			failed = append(failed, fmt.Sprintf("%s: %v", f.Path, err))
-			continue
-		}
-		mode := os.FileMode(0o644)
-		if info, err := os.Stat(path); err == nil {
-			mode = info.Mode()
-		}
-		writes = append(writes, write{path, out, mode})
-		applied.Files = append(applied.Files, rpc.AppliedFile{Path: path, Content: string(out)})
+	writes, failed, err := patch.Prepare(root(), p, accepted)
+	if err != nil {
+		return err
 	}
 	if len(writes) > 0 {
 		// Tell the daemon first, so it doesn't review its own patch as an edit.
-		c.Call("patch.applied", applied, nil, nil)
+		c.Call("patch.applied", patch.Applied(writes), nil, nil)
 	}
 	for _, w := range writes {
-		if err := os.MkdirAll(filepath.Dir(w.path), 0o755); err != nil {
+		if err := w.Save(); err != nil {
 			return err
 		}
-		if err := os.WriteFile(w.path, w.out, w.mode); err != nil {
-			return err
-		}
-		fmt.Println(green("applied ") + relPath(w.path))
+		fmt.Println(green("applied ") + relPath(w.Path))
 	}
 	if len(writes) == 0 && len(failed) == 0 {
 		fmt.Println("Nothing applied.")

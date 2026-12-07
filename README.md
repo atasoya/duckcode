@@ -69,6 +69,7 @@ Claude.ai subscription login is not supported; use an API key.
 
 | Commands | What it does |
 | --- | --- |
+| `duck` / `duck tui` | Full-screen TUI for everything below: live inbox, ask and review, plans (create, push back, tick, owners, switch active), write with hunk-by-hunk review, holes, config and doctor, and the daemon (log, stop, restart, `DUCK.md`, remove). |
 | `duck ask "<question>"` | Answers using recent diffs, errors, the cursor and the active plan. `--file F` adds a file, `--about N` asks about inbox item N. |
 | `duck watch -- <cmd>` | Runs your command in a pty and comments only when something matters. |
 | `duck review` | Senior style review of the uncommitted diff, checked against the plan. |

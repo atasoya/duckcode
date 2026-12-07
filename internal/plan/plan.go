@@ -15,7 +15,7 @@ type Step struct {
 	Done  bool
 	Text  string
 	Owner string // you, pair or duck
-	line  int
+	Line  int    // 0-based line in the plan text
 }
 
 type Plan struct {
@@ -50,7 +50,7 @@ func Parse(text string) Plan {
 		if m == nil {
 			continue
 		}
-		s := Step{Done: m[1] != " ", Text: m[3], line: i}
+		s := Step{Done: m[1] != " ", Text: m[3], Line: i}
 		fmt.Sscan(m[2], &s.Num)
 		if o := ownerRe.FindStringSubmatch(s.Text); o != nil {
 			s.Owner = o[1]
@@ -99,7 +99,7 @@ func (p Plan) editStep(n int, edit func(s Step) string) (string, error) {
 		return "", fmt.Errorf("the plan has no step %d", n)
 	}
 	lines := strings.Split(p.Text, "\n")
-	lines[s.line] = edit(s)
+	lines[s.Line] = edit(s)
 	return strings.Join(lines, "\n"), nil
 }
 
@@ -116,8 +116,11 @@ func formatStep(s Step) string {
 }
 
 // Tick marks step n done and returns the new plan text.
-func Tick(text string, n int) (string, error) {
-	return Parse(text).editStep(n, func(s Step) string { s.Done = true; return formatStep(s) })
+func Tick(text string, n int) (string, error) { return SetDone(text, n, true) }
+
+// SetDone ticks or unticks step n.
+func SetDone(text string, n int, done bool) (string, error) {
+	return Parse(text).editStep(n, func(s Step) string { s.Done = done; return formatStep(s) })
 }
 
 // SetOwner changes who writes step n.
@@ -192,13 +195,40 @@ func PathFor(root, title string) string {
 
 // Deactivate returns text with its status set to done, so a new plan can
 // become the one active plan.
-func Deactivate(text string) string {
+func Deactivate(text string) string { return SetStatus(text, "done") }
+
+// SetStatus returns text with its status line set, adding one under the title
+// when there is none.
+func SetStatus(text, status string) string {
 	lines := strings.Split(text, "\n")
 	for i, l := range lines {
 		if statusRe.MatchString(l) {
-			lines[i] = "status: done"
-			break
+			lines[i] = "status: " + status
+			return strings.Join(lines, "\n")
 		}
 	}
-	return strings.Join(lines, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "# ") {
+			lines = append(lines[:i+1], append([]string{"", "status: " + status}, lines[i+1:]...)...)
+			return strings.Join(lines, "\n")
+		}
+	}
+	return "status: " + status + "\n" + text
+}
+
+// Save writes the plan at path and makes it the one active plan: every other
+// active plan is marked done first. Callers confirm with the user before
+// replacing an active plan.
+func Save(root, path, text string) error {
+	for _, p := range List(root) {
+		if p.Path != path && p.Status == "active" {
+			if err := os.WriteFile(p.Path, []byte(Deactivate(p.Text)), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(SetStatus(text, "active")), 0o644)
 }

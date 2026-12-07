@@ -159,18 +159,12 @@ func discuss(c *rpc.Client, text, feedback string) (string, error) {
 // finish saves the plan. There is one active plan per repo, so an older
 // active plan is marked done first.
 func finish(c *rpc.Client, path, text string) error {
-	if oldPath, oldText := plan.Active(root()); oldPath != "" && oldPath != path {
+	if oldPath, _ := plan.Active(root()); oldPath != "" && oldPath != path {
 		if !confirm(fmt.Sprintf("%s is the active plan. Mark it done and make this one active?", relPath(oldPath))) {
 			return errors.New("plan not saved")
 		}
-		if err := os.WriteFile(oldPath, []byte(plan.Deactivate(oldText)), 0o644); err != nil {
-			return err
-		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+	if err := plan.Save(root(), path, text); err != nil {
 		return err
 	}
 	fmt.Printf("%s %s — it's yours; edit it any time.\n", green("Saved"), relPath(path))

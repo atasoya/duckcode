@@ -138,3 +138,40 @@ func short(s string) string {
 	}
 	return s
 }
+
+// Check is one result of Config.Check. Label and Model are empty when the
+// provider's client could not be built.
+type Check struct {
+	Provider string
+	Label    string // triage or review
+	Model    string
+	Took     time.Duration
+	Err      error
+}
+
+// Check sends a tiny request to each configured model, reporting each result
+// as it arrives. It returns whether the default provider works.
+func (c *Config) Check(report func(Check)) bool {
+	defaultOK := true
+	for _, name := range c.ProviderNames() {
+		p := c.Providers[name]
+		client, err := NewClient(name, p)
+		if err != nil {
+			report(Check{Provider: name, Err: err})
+			defaultOK = defaultOK && name != c.Default
+			continue
+		}
+		for _, t := range []struct {
+			label string
+			tier  Tier
+			model string
+		}{{"triage", Triage, p.TriageModel}, {"review", Review, p.ReviewModel}} {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			took, err := client.Ping(ctx, t.tier)
+			cancel()
+			report(Check{Provider: name, Label: t.label, Model: t.model, Took: took, Err: err})
+			defaultOK = defaultOK && (err == nil || name != c.Default)
+		}
+	}
+	return defaultOK
+}

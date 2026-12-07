@@ -143,12 +143,20 @@ func (p Provider) Validate() error {
 
 // SaveUserPrefs writes mode and voice into the config file, keeping the rest.
 func SaveUserPrefs(mode, voice string) error {
+	return SaveSettings(map[string]string{"mode": mode, "voice": voice})
+}
+
+// SaveSettings writes top-level keys (default, mode, voice, volume) into the
+// config file, keeping the rest.
+func SaveSettings(kv map[string]string) error {
 	path := ConfigPath()
 	raw := map[string]any{}
 	if _, err := toml.DecodeFile(path, &raw); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	raw["mode"], raw["voice"] = mode, voice
+	for k, v := range kv {
+		raw[k] = v
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

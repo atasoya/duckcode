@@ -12,6 +12,7 @@ import (
 	duckctx "github.com/atasoya/duckcode/internal/context"
 	"github.com/atasoya/duckcode/internal/daemon"
 	"github.com/atasoya/duckcode/internal/rpc"
+	"github.com/atasoya/duckcode/internal/tui"
 	"golang.org/x/term"
 )
 
@@ -29,6 +30,9 @@ const banner = `
 const usage = `duck — a pair programmer that acts like a senior engineer
 
 Usage:
+  duck                        open the TUI (in a terminal)
+  duck tui                    open the TUI: inbox, ask, plans, write, holes,
+                              config and the daemon, in one screen
   duck ask "<question>" [--file F]... [--about N]
                               answer using recent diffs, errors and the plan
   duck watch -- <cmd>...      run a command, comment when it matters
@@ -57,6 +61,10 @@ Usage:
 
 func main() {
 	if len(os.Args) < 2 {
+		if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+			runTUI()
+			return
+		}
 		fmt.Print(usage)
 		os.Exit(2)
 	}
@@ -87,6 +95,9 @@ func main() {
 		err = cmdVolume(args)
 	case "status":
 		err = cmdStatus()
+	case "tui":
+		runTUI()
+		return
 	case "daemon":
 		err = daemon.Run(root())
 	case "help", "-h", "--help":
@@ -105,6 +116,17 @@ func main() {
 	}
 	if cmd == "init" {
 		fmt.Print(green(banner))
+	}
+}
+
+func runTUI() {
+	note, err := tui.Run(root())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, red("duck: ")+err.Error())
+		os.Exit(1)
+	}
+	if note != "" {
+		fmt.Println(note)
 	}
 }
 

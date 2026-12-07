@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -288,33 +287,22 @@ func cmdDoctor() error {
 		fmt.Println(red("No providers configured.") + " Set ANTHROPIC_API_KEY, DEEPSEEK_API_KEY or MIMO_API_KEY, or add [providers.<name>] to the config.")
 		return errors.New("no providers")
 	}
-	fmt.Printf("default: %s\n\n", cfg.Default)
-	defaultOK := true
-	for _, name := range cfg.ProviderNames() {
-		p := cfg.Providers[name]
-		fmt.Printf("%s %s\n", bold(name), dim(p.BaseURL))
-		client, err := llm.NewClient(name, p)
-		if err != nil {
-			fmt.Printf("  %s %v\n", red("✗"), err)
-			defaultOK = defaultOK && name != cfg.Default
-			continue
+	fmt.Printf("default: %s\n", cfg.Default)
+	last := ""
+	defaultOK := cfg.Check(func(ch llm.Check) {
+		if ch.Provider != last {
+			last = ch.Provider
+			fmt.Printf("\n%s %s\n", bold(ch.Provider), dim(cfg.Providers[ch.Provider].BaseURL))
 		}
-		for _, t := range []struct {
-			label string
-			tier  llm.Tier
-			model string
-		}{{"triage", llm.Triage, p.TriageModel}, {"review", llm.Review, p.ReviewModel}} {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			took, err := client.Ping(ctx, t.tier)
-			cancel()
-			if err != nil {
-				fmt.Printf("  %s %s %s: %v\n", red("✗"), t.label, t.model, err)
-				defaultOK = defaultOK && name != cfg.Default
-			} else {
-				fmt.Printf("  %s %s %s (%s)\n", green("✓"), t.label, t.model, took.Round(time.Millisecond))
-			}
+		switch {
+		case ch.Label == "":
+			fmt.Printf("  %s %v\n", red("✗"), ch.Err)
+		case ch.Err != nil:
+			fmt.Printf("  %s %s %s: %v\n", red("✗"), ch.Label, ch.Model, ch.Err)
+		default:
+			fmt.Printf("  %s %s %s (%s)\n", green("✓"), ch.Label, ch.Model, ch.Took.Round(time.Millisecond))
 		}
-	}
+	})
 	if !defaultOK {
 		return errors.New("the default provider is not working")
 	}

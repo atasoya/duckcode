@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/atasoya/duckcode/internal/rpc"
 )
 
 const reply = `REASON: return 429 instead of 500 when limited
@@ -160,4 +162,42 @@ func TestBuildErrors(t *testing.T) {
 			t.Errorf("%s: expected error", name)
 		}
 	}
+}
+
+func TestPrepare(t *testing.T) {
+	dir := setup(t)
+	reason, edits, err := ParseEdits(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Build(dir, reason, edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Files = append(p.Files, rpcFileOutside())
+	accepted := make([][]bool, len(p.Files))
+	for i, f := range p.Files {
+		accepted[i] = make([]bool, len(f.Hunks))
+		for j := range accepted[i] {
+			accepted[i][j] = true
+		}
+	}
+	accepted[1][0] = false // new.go untouched
+	writes, refused, err := Prepare(dir, p, accepted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(writes) != 1 || writes[0].Path != filepath.Join(dir, "mw.go") || !strings.Contains(string(writes[0].Content), "return 429") {
+		t.Fatalf("writes: %+v", writes)
+	}
+	if len(refused) != 1 || !strings.Contains(refused[0], "outside the repo") {
+		t.Fatalf("refused: %v", refused)
+	}
+	if got := Applied(writes); len(got.Files) != 1 {
+		t.Fatalf("applied: %+v", got)
+	}
+}
+
+func rpcFileOutside() rpc.FilePatch {
+	return rpc.FilePatch{Path: "../escape.go", Hunks: []rpc.Hunk{{Start: 1, NewLines: []string{"x"}}}}
 }

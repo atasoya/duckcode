@@ -49,3 +49,36 @@ func TestTickAndOwner(t *testing.T) {
 		t.Fatal("deactivate")
 	}
 }
+
+func TestSetDoneAndStatus(t *testing.T) {
+	out, err := SetDone(sample, 1, false)
+	if err != nil || Parse(out).Steps[0].Done {
+		t.Fatalf("untick: %v\n%s", err, out)
+	}
+	if got := Parse(SetStatus(sample, "done")).Status; got != "done" {
+		t.Fatalf("status: %q", got)
+	}
+	if got := Parse(SetStatus("# T\n\n## Steps\n", "active")).Status; got != "active" {
+		t.Fatalf("added status: %q", got)
+	}
+}
+
+func TestSaveKeepsOneActive(t *testing.T) {
+	root := t.TempDir()
+	old := PathFor(root, "Old")
+	if err := Save(root, old, "# Old\nstatus: active\n"); err != nil {
+		t.Fatal(err)
+	}
+	next := PathFor(root, "New")
+	if err := Save(root, next, "# New\nstatus: done\n"); err != nil {
+		t.Fatal(err)
+	}
+	if path, _ := Active(root); path != next {
+		t.Fatalf("active: %s", path)
+	}
+	for _, p := range List(root) {
+		if p.Path == old && p.Status != "done" {
+			t.Fatalf("old plan still %s", p.Status)
+		}
+	}
+}
